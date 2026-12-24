@@ -178,7 +178,7 @@ try {
   const fis = await a.arac(["satis", JSON.stringify(girdi)]);
   const uy = fis.cikti.split(/\r?\n/).filter((l) => /Borç uyarısı/.test(l));
   d.dogru(uy.length === 1 && /limit 3\.000,00 ₺ aşılıyor/.test(uy[0]) && /yeni bakiye 4\.580,00 ₺/.test(uy[0]) && /vadesi geçmiş 2\.100,00 ₺/.test(uy[0]) && /20 gündür/.test(uy[0]), "araç fişi: TEK uyarı satırı — limit aşımı + vadesi geçmiş borç");
-  d.dogru(/Stok eksiye düşüyor.*Örnek Soda 0 → -2/.test(fis.cikti), "araç fişi: eksiye düşen stok için kısa not");
+  d.dogru(!/eksiye/.test(fis.cikti), "araç fişi: stok eksiye düşse de fişte stok satırı YOK (kullanıcı kuralı)");
   d.dogru(/^### 🧾 FİŞ — Örnek Çay Ocağı/.test(fis.cikti.trim()) && /\| \*\*Bakiye\*\* \| 2\.100,00 → \*\*4\.580,00 ₺\*\* \|/.test(fis.cikti) && /\*\*KAYDEDİLMEDİ\*\* — onayını bekliyorum/.test(fis.cikti), "araç fişinin yapısı aynı (başlık, bakiye satırı, onay satırı)");
   const temiz = await a.arac(["satis", JSON.stringify({ musteri: "Deneme Kıraathanesi", kalemler: [{ urun: "Örnek Pet Su", adet: 1 }], odeme: "nakit", stokKaynak: "arac" })]);
   d.dogru(!/Borç uyarısı|eksiye/.test(temiz.cikti), "sorunsuz satışta fişe hiçbir satır eklenmiyor");

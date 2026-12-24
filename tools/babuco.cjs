@@ -522,6 +522,26 @@ function satisOzet(store, h) {
   return L.join("\n");
 }
 /**
+ * Fişte görünecek satırlar: toz içecek çeşitleri (fiyatı ve fiyat işareti aynı olanlar) TEK satırda toplanır,
+ * dağılım parantezde yazılır: "Toz İçecek (10 Nane Limon, 6 Kivi)". Yalnız GÖRÜNÜM — kayıtta çeşitler ayrı durur.
+ */
+function fisSatirlari(kalemler) {
+  const TOZ = /\s*Toz İçecek$/, gruplar = new Map(), satirlar = [];
+  kalemler.forEach((k) => {
+    if (!TOZ.test(k.ad)) { satirlar.push(k); return; }
+    const anahtar = [k.fiyat, k.ozelFiyat != null ? "ozel" + k.ozelFiyat : "liste" + k.listeFiyat].join("|");
+    let g = gruplar.get(anahtar);
+    if (!g) { g = { ilk: k, cesit: new Map() }; gruplar.set(anahtar, g); satirlar.push(g); }
+    g.cesit.set(k.ad, (g.cesit.get(k.ad) || 0) + k.adet);
+  });
+  return satirlar.map((x) => {
+    if (!x.cesit) return x;
+    if (x.cesit.size === 1) return Object.assign({}, x.ilk, { adet: [...x.cesit.values()][0] });
+    const dagilim = [...x.cesit].map(([ad, adet]) => adet + " " + ad.replace(TOZ, "").replace(/^Ori\s+/, "")).join(", ");
+    return Object.assign({}, x.ilk, { adet: [...x.cesit.values()].reduce((a, n) => a + n, 0), ad: "Toz İçecek (" + dagilim + ")" });
+  });
+}
+/**
  * Fiş şablonu (Markdown) — kullanıcı sahada telefondan okuyup "tamam"/"hayır" desin diye.
  * Kaydetmeden ÖNCE basılır; amacı yanlış ürün/fiyat/ödeme girişini kullanıcıya yakalatmak.
  * ⚠ = elle verilen fiyat (listeden farklı) · ⭐ = müşterinin özel fiyatı.
@@ -537,7 +557,7 @@ function satisFis(store, h, kaydedildi, belgeNo) {
   L.push("| Adet | Ürün | Fiyat | Tutar |");
   L.push("|---:|---|---:|---:|");
   let elle = false, ozelV = false;
-  h.kalemler.forEach((k) => {
+  fisSatirlari(h.kalemler).forEach((k) => {
     const beklenen = k.ozelFiyat != null ? k.ozelFiyat : k.listeFiyat;
     let im = "";
     if (k.fiyat !== beklenen) { im = " ⚠"; elle = true; }
@@ -583,13 +603,6 @@ function satisFis(store, h, kaydedildi, belgeNo) {
     if (lim && h.odeme.acik > 0.001 && yeniB > lim + 0.005) uy.push("limit " + q(lim) + " ₺ aşılıyor — yeni bakiye " + q(yeniB) + " ₺ (" + q(kurus(yeniB - lim)) + " ₺ fazla)");
     if (y && y.gecikmis) uy.push("vadesi geçmiş " + q(y.gecikmisTutar) + " ₺ borcu var, " + y.gecikmeGun + " gündür gecikmiş (vade " + y.vade + " gün)");
     if (uy.length) L.push("⚠ **Borç uyarısı:** " + uy.join(" · "));
-  }
-  /* Stok notu: bu fiş hangi ürünün stoğunu eksiye düşürüyor (satış yine de yazılır). */
-  {
-    const alan = h.girdi.stokKaynak === "arac" ? "aracStok" : "stok", top = {};
-    h.kalemler.forEach((k) => { top[k.urunId] = (top[k.urunId] || 0) + k.adet; });
-    const eksi = Object.keys(top).map((id) => { const p = store.products.find((x) => x.id === id); const once = Number(p && p[alan]) || 0; return { ad: p ? p.ad : id, once: once, sonra: once - top[id] }; }).filter((x) => x.sonra < 0);
-    if (eksi.length) L.push("ℹ **Stok eksiye düşüyor** (" + (alan === "aracStok" ? "araç" : "dükkan") + "): " + eksi.map((x) => x.ad + " " + x.once + " → " + x.sonra).join(" · "));
   }
   const im = [];
   if (elle) im.push("⚠ = elle fiyat (listeden farklı)");

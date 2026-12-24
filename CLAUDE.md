@@ -82,6 +82,13 @@ fiyatı — kullanıcı yanlış fiyatı buradan yakalıyor. Bu fişi **özetley
 araç ne bastıysa onu göster; kullanıcı her müşteride bunu okuyup onaylıyor.
 (Eski düz metin özet gerekirse `--duz`.)
 
+**Fişte iki kural (kullanıcı istedi, 24.12.2026):**
+- **Eksi stok gösterilmez.** Stok arkada düşmeye devam eder ama fişte ve kullanıcıya yazılan mesajda
+  "stok eksiye düşüyor" gibi satır olmaz; kullanıcı ayrıca sormadıkça eksi stoktan söz etme.
+- **Toz içecek çeşitleri tek satırda toplanır**, dağılım parantezde yazılır:
+  `22 · Toz İçecek (10 Nane Limon, 6 Kivi, 6 Portakal) · 60,00 · 1.320,00`. Araç bunu kendisi yapar; satış
+  JSON'una çeşitler yine **ayrı ayrı** girilir (kayıt ve stok çeşit çeşit durur). Fiyatı farklı olan çeşit ayrı satırda kalır.
+
 Satış JSON'u:
 ```json
 { "musteri": "Güneş kıraathanesi",

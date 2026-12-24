@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { DEPO } from "../ortak/panel.mjs";
 
-const DOSYALAR = ["testler/ortak/duman.mjs", "testler/stok/ortak-blok.mjs", "testler/stok/arac-stok.mjs", "testler/stok/arac-fiyat.mjs", "testler/stok/arac-siparis.mjs",
+const DOSYALAR = ["testler/ortak/duman.mjs", "testler/stok/ortak-blok.mjs", "testler/stok/arac-stok.mjs", "testler/stok/arac-fiyat.mjs", "testler/stok/arac-siparis.mjs", "testler/stok/arac-fis.mjs",
   "testler/stok/panel-stok.mjs", "testler/stok/panel-fiyat.mjs", "testler/stok/panel-siparis.mjs", "testler/stok/ekranlar.mjs"];
 let kalan = 0;
 for (const f of DOSYALAR) {
