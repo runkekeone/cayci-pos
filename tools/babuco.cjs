@@ -457,7 +457,10 @@ function satisHazirla(store, girdi) {
     const fiyat = (k.fiyat != null && k.fiyat !== "") ? Number(k.fiyat) : varsayilan;
     const adet = Number(k.adet) || 0;
     if (adet <= 0) throw new Error('"' + p.ad + '" icin adet gecersiz.');
-    return { p: p, ad: p.ad, urunId: p.id, adet: adet, fiyat: fiyat, alis: Number(p.alis) || 0, listeFiyat: Number(p.satis) || 0, ozelFiyat: ozelFiyat, sonSatis: aileSonSatis(store, c, p) };
+    /* Kalemde "alis" yazıldıysa o partinin gerçek gelişi: yalnız bu fişin kârına girer, ürün kartı değişmez. */
+    const kartAlis = Number(p.alis) || 0, alis = (k.alis != null && k.alis !== "") ? Number(k.alis) : kartAlis;
+    if (!(alis >= 0)) throw new Error('"' + p.ad + '" icin alis gecersiz.');
+    return { p: p, ad: p.ad, urunId: p.id, adet: adet, fiyat: fiyat, alis: alis, kartAlis: kartAlis, listeFiyat: Number(p.satis) || 0, ozelFiyat: ozelFiyat, sonSatis: aileSonSatis(store, c, p) };
   });
   if (!kalemler.length) throw new Error("Satista kalem yok.");
   const brut = kurus(kalemler.reduce((a, k) => a + k.adet * k.fiyat, 0));
@@ -604,6 +607,7 @@ function satisFis(store, h, kaydedildi, belgeNo) {
     if (y && y.gecikmis) uy.push("vadesi geçmiş " + q(y.gecikmisTutar) + " ₺ borcu var, " + y.gecikmeGun + " gündür gecikmiş (vade " + y.vade + " gün)");
     if (uy.length) L.push("⚠ **Borç uyarısı:** " + uy.join(" · "));
   }
+  h.kalemler.forEach((k) => { if (k.alis !== k.kartAlis) L.push("ℹ " + k.ad + ": geliş bu fişte **" + q(k.alis) + "** sayıldı (kartta " + q(k.kartAlis) + ")"); });
   const im = [];
   if (elle) im.push("⚠ = elle fiyat (listeden farklı)");
   if (ozelV) im.push("⭐ = müşterinin özel fiyatı");

@@ -98,6 +98,8 @@ Satış JSON'u:
   "not": "", "stokKaynak": "arac" }
 ```
 - `fiyat` yazılmazsa müşterinin **özel fiyatı**, o da yoksa liste fiyatı uygulanır.
+- `alis` (isteğe bağlı): o partinin gelişi karttakinden farklıysa kaleme yazılır (`{"urun":"Miston Filiz","adet":7,"fiyat":2000,"alis":1500}`);
+  yalnız o fişin kârına girer, ürün kartının alışı değişmez.
 - **Fiyat ailesi:** bir müşteride bir ailenin **tek fiyatı** olur (toz içeceklerin hepsi
   75 ise kuşburnu da nane limon da 75; vişne 600 ise şeftali de 600). Aile = aynı
   `altKategori` + aynı liste fiyatı (Beypazarı/Kızılay sade soda gibi farklı fiyatlı

@@ -32,5 +32,10 @@ try {
   d.dogru(k.kod === 0 && /\*\*KAYDEDİLDİ\*\*/.test(k.stdout), "kaydediliyor");
   d.esit(son.items.map((i) => [i.urunId, i.adet]), [["t1", 10], ["t4", 1], ["t2", 6], ["t3", 6]], "kayda çeşitler AYRI giriyor");
   d.esit(S().products.find((p) => p.id === "t1").aracStok, -10, "stok arkada düşmeye devam ediyor");
+
+  const kartAlis = () => S().products.find((p) => p.id === "t1").alis;
+  const a = await fis([{ urun: "Ori Nane Limon", adet: 2, alis: 20 }], "--kaydet"), as = S().sales[S().sales.length - 1];
+  d.esit([as.items[0].alis, as.maliyet, kartAlis()], [20, 40, 30], "kaleme yazılan alış yalnız o fişin maliyetine giriyor, ürün kartı değişmiyor");
+  d.dogru(/geliş bu fişte \*\*20,00\*\* sayıldı \(kartta 30,00\)/.test(a.stdout), "fişte farklı geliş belirtiliyor");
 } finally { await b.dur(); }
 d.bitir();
