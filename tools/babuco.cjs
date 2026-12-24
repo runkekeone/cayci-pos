@@ -32,6 +32,7 @@
  *   node babuco.js gider <tutar> <aciklama> [kategori]              (--kaydet)
  *   node babuco.js gelir <tutar> <aciklama> [tur]                   (--kaydet)
  *   node babuco.js sil-satis <belgeNo>         Satışı geri al       (--kaydet)
+ *   node babuco.js sil-tahsilat <musteri> <tutar>  Gelmeyen ödemeyi geri al (--tarih=, --kaydet)
  *   node babuco.js siparisler                  Çay ocağından gelen siparişler (kalem, yaş, durum)
  *   node babuco.js siparis-onayla <kod> · siparis-dagitim <kod> [gün] [saat] · siparis-teslim <kod> [--odeme=..] [--dukkan]   (--kaydet)
  *   node babuco.js siparis-kapat <kod..>|--eski=GUN [--not=]   satış açmadan kapat · siparis-esitle   durumu tabloya yeniden gönder
@@ -1878,6 +1879,24 @@ function stkSiparisKod(o) { const s = String(o.orderId || o.id || "").replace(/[
     return;
   }
 
+  /* ---------- sil-tahsilat: gelmeyen ödemeyi geri al (geri dönen kart çekimi, yanlış kayıt) → borç geri gelir ----------
+     Müşteri + tutar + gün (varsayılan bugün) TEK kayda uymalı. */
+  if (komut === "sil-tahsilat") {
+    const c = musteriBul(store, pos[1]);
+    const tutar = kurus(String(pos[2]).replace(",", "."));
+    if (!(tutar > 0)) throw new Error("Tutar gecersiz.");
+    const gun = (args.find((a) => a.indexOf("--tarih=") === 0) || "").slice(8) || localDateStr(new Date());
+    const adaylar = store.payments.filter((p) => p.musteriId === c.id && kurus(p.tutar) === tutar && localDateStr(new Date(p.tarih)) === gun);
+    if (adaylar.length !== 1) throw new Error(adaylar.length ? "Bu gune ayni tutarda " + adaylar.length + " tahsilat var; hangisi oldugu belli degil." : "Tahsilat bulunamadi: " + c.ad + " · " + money(tutar) + " · " + gun + " (baska gunse --tarih=YYYY-AA-GG)");
+    const p = adaylar[0], eski = customerBorc(store, c.id);
+    console.log("SILINECEK TAHSILAT: " + c.ad + " · " + money(tutar) + " · " + TAHSILAT_TUR_AD[tahsilatTuru(p)] + " · " + new Date(p.tarih).toLocaleString("tr-TR") + "\nNot   : " + (p.not || "-") + "\nBakiye: " + money(eski) + " -> " + money(kurus(eski + tutar)));
+    if (!kaydet) { provaUyari('sil-tahsilat "' + c.ad + '" ' + tutar + " --tarih=" + gun); return; }
+    store.payments = store.payments.filter((x) => x.id !== p.id);
+    const y = await storeYaz(store, updatedAt);
+    console.log("\nSILINDI · yedek: " + path.basename(y.yedek));
+    return;
+  }
+
   if (komut === "gider" || komut === "gelir") {
     const tutar = kurus(String(pos[1]).replace(",", "."));
     if (!(tutar > 0)) throw new Error("Tutar gecersiz.");
@@ -2442,5 +2461,5 @@ function stkSiparisKod(o) { const s = String(o.orderId || o.id || "").replace(/[
     return;
   }
 
-  console.log("Bilinmeyen komut: " + komut + "\nKomutlar: durum | rapor | kasa | aylik | haftalik | musteritablo | musteri | musteri-ekle | ekstre | tahsilat-listesi | limit |\n          urun | urun-ekle | urun-fiyat | ozel-fiyat | toplu-zam | fiyat-kontrol | fiyat-gecmisi |\n          satis | kalem-ekle | sil-satis | iade | tahsilat | gider | gelir | sabit-gider |\n          alim | alislar | sil-alim | sayim | eksi-stok | aktar | alinacaklar | kritik-oner |\n          siparisler | siparis-onayla | siparis-dagitim | siparis-teslim | siparis-kapat | siparis-esitle |\n          yedekler | yedek-al | geri-yukle");
+  console.log("Bilinmeyen komut: " + komut + "\nKomutlar: durum | rapor | kasa | aylik | haftalik | musteritablo | musteri | musteri-ekle | ekstre | tahsilat-listesi | limit |\n          urun | urun-ekle | urun-fiyat | ozel-fiyat | toplu-zam | fiyat-kontrol | fiyat-gecmisi |\n          satis | kalem-ekle | sil-satis | iade | tahsilat | sil-tahsilat | gider | gelir | sabit-gider |\n          alim | alislar | sil-alim | sayim | eksi-stok | aktar | alinacaklar | kritik-oner |\n          siparisler | siparis-onayla | siparis-dagitim | siparis-teslim | siparis-kapat | siparis-esitle |\n          yedekler | yedek-al | geri-yukle");
 })().catch((e) => { console.error("\nHATA: " + e.message); process.exitCode = 1; });   // exit() değil: Windows + Node 24, ağ isteğinden hemen sonra exit çağrılınca çöküyor

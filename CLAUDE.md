@@ -39,6 +39,7 @@ tahsilat <musteri> <tutar> [not] [--tarih=YYYY-AA-GG] [--duzeltme]   (geçmiş g
 gider <tutar> <aciklama> [kategori]
 gelir <tutar> <aciklama> [tur]
 sil-satis <belgeNo>          satışı geri al (stok + borç geri döner)
+sil-tahsilat <musteri> <tutar> [--tarih=YYYY-AA-GG]   gelmeyen/yanlış ödemeyi geri al (geri dönen kart çekimi): kayıt silinir, borç geri gelir
 iade <musteri> <urun> <adet> [fiyat]   müşteriden mal geri alındı: borçtan düşer, ciro/maliyet eksiye, stok geri (tahsilat DEĞİL)
 tahsilat ... --tur=nakit|kart|havale   paranın türü (verilmezse nakit) · gider ... --odeme=nakit|kart|havale
 limit [<musteri> <tutar|sil> [--vade=gun|sil]] [--genel-vade=gun]   borç limiti / vade; boşsa liste
