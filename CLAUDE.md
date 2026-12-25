@@ -38,6 +38,11 @@ kalem-ekle <belgeNo> <urun> <adet> [fiyat] [--odeme=nakit|pos]   var olan fişe 
 tahsilat <musteri> <tutar> [not] [--tarih=YYYY-AA-GG] [--duzeltme]   (geçmiş güne yaz; --duzeltme: eksi tutar da olur, kasaya sayılmaz)
 gider <tutar> <aciklama> [kategori]
 gelir <tutar> <aciklama> [tur]
+defter                       kasa defteri: kasada olması gereken nakit + son sayımdan beri hareketler + sayım farkları
+kasa-say <tutar> [not] [--saat=22:00]   eldeki nakit sayıldı (ilki defteri başlatır; sonrakiler farkı gösterir)
+ev <tutar> <ne> [--odeme=nakit|kart|havale] [--sayimdan-once]   EV/şahsi harcama: kasadan düşer, işletme gideri DEĞİL
+peder <tutar> [not] · kasa-koy <tutar> <ne> · kasa-al <tutar> <ne>   pedere elden verilen / kasaya konan / kasadan alınan
+sil-defter <kasa-say|ev|peder|kasa-koy|kasa-al> <tutar> [--tarih=]   yanlış defter kaydını geri al
 sil-satis <belgeNo>          satışı geri al (stok + borç geri döner)
 sil-tahsilat <musteri> <tutar> [--tarih=YYYY-AA-GG]   gelmeyen/yanlış ödemeyi geri al (geri dönen kart çekimi): kayıt silinir, borç geri gelir
 iade <musteri> <urun> <adet> [fiyat]   müşteriden mal geri alındı: borçtan düşer, ciro/maliyet eksiye, stok geri (tahsilat DEĞİL)
@@ -62,6 +67,15 @@ kullanıcıya **mutlaka ilet** (fişin kendisine karışmaz, ayrı kanaldan geli
 
 **Mal alımında ödeme:** `alim`'de `odeme`/`odemeTuru` yazılmazsa peşin·nakit sayılır ve kasadan düşer. Mal
 veresiye ya da başkasının parasıyla alındıysa kullanıcıya sor, öyle yaz.
+
+**Kasa defteri (25.12.2026'dan beri):** kasada olması gereken = son sayım + sonraki nakit satış/tahsilat/gelir − nakit
+gider − peşin nakit mal − `ev` − `peder` ± diğer. Kart ve havale girmez. Kurallar:
+- **Ev harcaması `ev` ile yazılır, `gider` ile değil** (market, ev ihtiyacı, sigara, şahsi). `gider` yalnız işin gideri
+  (yakıt, servis yemeği, araç) — kârdan düşer. Hangisi olduğu belli değilse sor.
+- Pedere elden para verilince `peder` yaz; yazılmazsa kasa olduğundan çok görünür.
+- Sayım tutmazsa artık "Kasa farkı" gideri YAZMA: `kasa-say` farkı kendisi gösterir ve sayılan paradan devam eder.
+- Sayımdan sonra hatırlanan ama sayımdan **önce** yapılmış harcama `--sayimdan-once` ile yazılır (yoksa ikinci kez düşer).
+- Hesap (`<kasa-defteri>` bloğu) panelde ve araçta harfi harfine aynıdır; deneme: `node testler/para/kasa-defteri.mjs`.
 
 **Veritabanı kilitliyse** araç oturum ister: PC'de bir kez `node tools/babuco-kimlik.cjs giris`; bulut
 oturumunda ortam değişkeni `BABUCO_EPOSTA` + `BABUCO_SIFRE`. Kurulum: `tools/supabase/KURULUM.md`.

@@ -58,6 +58,17 @@
 .pg-tut { white-space: nowrap; font-size: 14.5px; }
 .pg-sil { flex: 0 0 44px; width: 44px; height: 44px; border: 0; background: #fdeceb; color: var(--red); border-radius: 10px; font-size: 16px; cursor: pointer; }
 
+/* Kasa defteri */
+.kd-ana { margin-top: 14px; }
+.kd-ana-tut { font-size: 19px; color: var(--brand-dark); }
+.gg-buyuk .s-value.kd-orta { font-size: 19px; }
+.kd-diger { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; }
+.kd-diger .link-btn { min-height: 44px; font-size: 13.5px; text-decoration: underline; padding: 0 4px; }
+.kd-gun { margin-bottom: 10px; }
+.kd-gunbas { display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; color: #5a6470; padding-bottom: 6px; border-bottom: 1px solid var(--line-soft); }
+.kd-arti { color: var(--green-d); }
+.kd-eksi { color: #b42318; }
+
 @media (max-width: 480px) {
   .pd-satir { flex-wrap: wrap; }
 }

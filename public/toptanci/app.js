@@ -934,7 +934,8 @@ const MENU = [
       { label: "Fiyat Bakımı (Zam · Kontrol)", route: "fiyat-bakim" },
   ] },
   { ico: "grafik", label: "Raporlar ve Giderler", children: [
-      { label: "Günlük Rapor", route: "rapor-gunluk" }, { label: "Giderler", route: "giderler" },
+      { label: "Kasa Defteri", route: "kasa-defteri" }, { label: "Günlük Rapor", route: "rapor-gunluk" },
+      { label: "Giderler", route: "giderler" },
       { label: "Ürünsel Rapor", route: "rapor-urunsel" }, { label: "Müşteri Analizi", route: "musteri-analiz" },
   ] },
   { ico: "ucnokta", label: "Diğer", children: [
@@ -2880,11 +2881,12 @@ function renderAnasayfa() {
   const kritikRows = kritik.slice(0, 10).map((p) => `<li><button class="gg-satir" type="button" data-ggurun="${p.id}"><span class="gg-sol"><span class="gg-ad">${esc(p.ad)}</span><span class="gg-alt">En az ${num2.format(Number(p.kritik) || 0)} olmalı</span></span><span class="gg-sag gg-uyari">${num2.format(Number(p.stok) || 0)} kaldı</span>${ikon("sag", 20)}</button></li>`).join("");
   return pageHead("Bugünün Özeti", null) +
     ggOzetHTML("ana",
-      [["Kasadaki nakit", money.format(k.nakitKasa)], ["Bugünkü ciro", money.format(ciro), ggDunFarki(ciro, dunCiro)], ["Net kâr", money.format(k.netKar), "Gider" + (k.komisyon ? " ve kart komisyonu" : "") + " düşülmüş"]],
+      [[kdGunAdi(), money.format(k.nakitKasa), kasaDefter(store).basladi ? "Nakit gider düşülmüş" : ""], ["Bugünkü ciro", money.format(ciro), ggDunFarki(ciro, dunCiro)], ["Net kâr", money.format(k.netKar), "Gider" + (k.komisyon ? " ve kart komisyonu" : "") + " düşülmüş"]],
       [["Nakit", money.format(nakit)], ["POS", money.format(pos_)], ["Açık Hesap", money.format(acik)], ["Kart / Havale ile Gelen", money.format(k.kartHavale)], ["Gider (bugün)", money.format(k.giderIsletme)], ["Kâr (bugün)", money.format(k.urunKar)], ["Kâr Oranı", karOrani(ciro, maliyet)]]
         .concat(k.komisyon ? [["Kart (POS) Komisyonu", money.format(k.komisyon)]] : [])
         .concat([["Toplam Alacak", money.format(toplamBorc)]])) +
     (k.giderEksik ? `<div class="rapor-uyari pl-gider-uyari">Bugün satış var ama hiç gider yazılmadı. Yakıt, yemek gibi bir harcama olduysa <button class="link-btn" data-goto="giderler" type="button">gider ekle</button>.</div>` : "") +
+    kdAnaKartHTML() +
     `<h2 class="gg-bolum">Borç Takibi</h2>` + vadeKartHTML() +
     `<h2 class="gg-bolum">Bugünün Satışları (${today.length})</h2>` + (son.length ? sonSatisListesi(son) : `<div class="card gg-bos">Bugün henüz satış yok.</div>`) +
     (kritik.length ? `<h2 class="gg-bolum">Kritik Stok (${kritik.length})</h2><ul class="gg-liste">${kritikRows}</ul>` + (kritik.length > 10 ? `<button class="btn soft gg-tumu" data-goto="alinacaklar" type="button">${kritik.length - 10} ürün daha — Alınacaklar</button>` : "") : "");
@@ -3061,7 +3063,7 @@ function renderRaporGunluk() {
     : "";
   // Özet (genel): ana ekranla aynı düzen — üç büyük rakam, gerisi "Ayrıntı"da. Satış listesi aşağıda (liste bölümü).
   const ozet = ggOzetHTML("gunluk",
-    [["Kasadaki nakit", money.format(k.nakitKasa)], ["Ciro", money.format(ciro), sales.length + " satış"], ["Net kâr", money.format(k.netKar), "Gider" + (k.komisyon ? " ve kart komisyonu" : "") + " düşülmüş"]],
+    [[kdGunAdi(true), money.format(k.nakitKasa)], ["Ciro", money.format(ciro), sales.length + " satış"], ["Net kâr", money.format(k.netKar), "Gider" + (k.komisyon ? " ve kart komisyonu" : "") + " düşülmüş"]],
     [["Nakit", money.format(nakit)], ["Pos", money.format(pos_)], ["Açık Hesap", money.format(acik)],
       ["Alınan Ödemeler", money.format(k.tahsilat)], ["Firma Ödemeleri", money.format(k.firmaOde)], ["Giderler", money.format(k.gider)], ["Gelirler", money.format(k.gelir)]]
       .concat(k.alimNakit || k.alimDiger ? [["Peşin Mal Alımı", money.format(kurus(k.alimNakit + k.alimDiger))]] : [])
@@ -3237,6 +3239,56 @@ function kasaHesap(from, to) {
   return r;
 }
 
+/* <kasa-defteri> ---------------------------------------------------------------------------------
+   KASA DEFTERİ — elde ne kadar NAKİT olması gerektiği. Bu blok public/toptanci/app.js ile tools/babuco.cjs'de
+   HARFİ HARFİNE aynıdır (testler/para/kasa-defteri.mjs denetler); değiştirirsen ikisini birlikte değiştir.
+
+   Kayıt: store.kasaDefteri = [{ id, tur, tutar, not, tarih, odeme? }]
+     sayim  elde sayılan nakit. İlk sayım defterin başlangıcıdır; sonrakiler hesabı sayılana eşitler.
+     ev     ev/şahsi harcama: kasadan düşer, işletme gideri DEĞİLDİR (kâr hesabına girmez).
+     peder  pedere elden verilen nakit.   giris / cikis  kasaya konan / kasadan alınan başka para.
+   Kasada olması gereken = son sayım + ondan SONRAKİ nakit hareketler (satış, tahsilat, gelir − gider − firmaya
+   ödeme − peşin mal; kurallar kasaHesap ile aynı) − ev − peder ± diğer. Kart ve havale girmez.
+   Sayımdan önceki tarihe yazılan kayıt sayılan paranın içindedir: kasayı değiştirmez, o sayımın farkını düzeltir. */
+const KD_TUR = { sayim: "Kasa sayımı", ev: "Ev harcaması", peder: "Pedere verilen", giris: "Kasaya konan", cikis: "Kasadan alınan" };
+function kdZaman(t) { const n = Date.parse(t); return isFinite(n) ? n : 0; }
+/** Bütün nakit hareketleri, eskiden yeniye: { z, tarih, tur, ad, not, tutar(+ girdi / − çıktı), id }. */
+function kdHareketler(st) {
+  const h = [], N = (v) => Number(v) || 0;
+  const ekle = (k, tur, ad, tutar) => { const v = kurus(tutar); if (k.tarih && v) h.push({ z: kdZaman(k.tarih), tarih: k.tarih, tur: tur, ad: ad, not: String(k.not || ""), tutar: v, id: k.id }); };
+  const mus = (id) => ((st.customers || []).find((c) => c.id === id) || {}).ad || "Perakende";
+  (st.sales || []).forEach((s) => ekle(s, "satis", mus(s.musteriId), N(s.odeme && s.odeme.nakit)));
+  (st.payments || []).forEach((p) => { if (tahsilatTuru(p) === "nakit") ekle(p, "tahsilat", mus(p.musteriId), N(p.tutar)); });
+  (st.incomes || []).forEach((e) => { if (kayitNakitMi(e)) ekle(e, "gelir", String(e.tur || "Gelir"), N(e.tutar)); });
+  (st.expenses || []).forEach((e) => { if (kayitNakitMi(e)) ekle(e, "gider", giderKategori(e), -N(e.tutar)); });
+  (st.firmaPayments || []).forEach((p) => { if (!p.odemeTuru || p.odemeTuru === "nakit") ekle(p, "firma", "Firmaya ödeme", -N(p.tutar)); });
+  (st.purchases || []).forEach((p) => { if (p.odeme === "pesin" && p.odemeTuru === "nakit") ekle(p, "alim", "Mal alımı", -N(p.toplam)); });
+  (st.kasaDefteri || []).forEach((k) => { if (k.tur !== "sayim" && KD_TUR[k.tur] && kayitNakitMi(k)) ekle(k, k.tur, KD_TUR[k.tur], (k.tur === "giris" ? 1 : -1) * N(k.tutar)); });
+  return h.sort((a, b) => a.z - b.z);
+}
+/** Defterin hâli. Hiç sayım yoksa { basladi: false }. */
+function kasaDefter(st) {
+  const say = (st.kasaDefteri || []).filter((k) => k.tur === "sayim").slice().sort((a, b) => kdZaman(a.tarih) - kdZaman(b.tarih));
+  if (!say.length) return { basladi: false, sayimlar: [], hareketler: [], giren: 0, cikan: 0, kasada: 0, son: null };
+  const h = kdHareketler(st), topla = (d) => kurus(d.reduce((a, x) => a + x.tutar, 0));
+  const sayimlar = say.map((s, i) => {
+    const r = { id: s.id, tarih: s.tarih, tutar: kurus(s.tutar), not: String(s.not || ""), beklenen: null, fark: null };
+    if (i) {
+      const bas = kdZaman(say[i - 1].tarih), bit = kdZaman(s.tarih);
+      r.beklenen = kurus(Number(say[i - 1].tutar) + topla(h.filter((x) => x.z > bas && x.z <= bit)));
+      r.fark = kurus(r.tutar - r.beklenen);
+    }
+    return r;
+  });
+  const son = sayimlar[sayimlar.length - 1], z = kdZaman(son.tarih), yeni = h.filter((x) => x.z > z);
+  const giren = topla(yeni.filter((x) => x.tutar > 0)), cikan = topla(yeni.filter((x) => x.tutar < 0));
+  return { basladi: true, son: son, sayimlar: sayimlar, hareketler: yeni, giren: giren, cikan: kurus(-cikan), kasada: kurus(son.tutar + giren + cikan) };
+}
+/** Bir ayın (YYYY-AA) toplamı: "ev" → bütün ev harcaması (kartla olan dahil), "peder" → pedere verilen. */
+function kdAyToplam(st, tur, ym) { return kurus((st.kasaDefteri || []).filter((k) => k.tur === tur && k.tarih && localDateStr(new Date(k.tarih)).slice(0, 7) === ym).reduce((a, k) => a + (Number(k.tutar) || 0), 0)); }
+/** "Son sayımdan önce harcadım" denince yazılacak zaman: sayımın bir saniye öncesi. */
+function kdSayimOncesi(st) { const d = kasaDefter(st); return d.basladi ? new Date(kdZaman(d.son.tarih) - 1000).toISOString() : null; }
+/* </kasa-defteri> */
 /* ---- Vade: borcun yaşı (ilk giren ilk kapanır) ---- */
 const VADE_VARSAYILAN = 30;
 function genelVade() { const v = Number(store.settings && store.settings.varsayilanVade); return v > 0 ? Math.round(v) : VADE_VARSAYILAN; }
@@ -3484,6 +3536,89 @@ function mountGiderler() {
     store.sabitGiderler = sabitGiderler(); store.sabitGiderler.push({ id: genId(), ad: String(d.ad).trim(), tutar: kurus(d.tutar), baslangic: todayStr().slice(0, 7) });
     saveStore(); render();
   }));
+}
+/* ============ KASA DEFTERİ ekranı (hesap: <kasa-defteri> bloğu) ============ */
+let kdSayimHepsi = false;
+/* Günlük "Kasadaki nakit" rakamı (nakit giren − nakit gider) yalnız o günün giriş-çıkışıdır; defter başlayınca gerçek kasayla karışmasın diye adı değişir. */
+function kdGunAdi(rapor) { return kasaDefter(store).basladi ? (rapor ? "Giren nakit" : "Bugün giren nakit") : "Kasadaki nakit"; }
+function kdIsaretli(v) { return (v > 0 ? "+" : "−") + money.format(Math.abs(v)); }
+/* Anasayfadaki tek satır: dokununca defter açılır. */
+function kdAnaKartHTML() {
+  const d = kasaDefter(store);
+  return `<ul class="gg-liste kd-ana"><li><button class="gg-satir" type="button" data-goto="kasa-defteri"><span class="gg-sol"><span class="gg-ad">Kasa Defteri</span><span class="gg-alt">${d.basladi ? "Kasada olması gereken" : "Paranı say, defter başlasın"}</span></span>${d.basladi ? `<b class="gg-sag kd-ana-tut">${money.format(d.kasada)}</b>` : `<b class="gg-sag kd-ana-tut">Başla</b>`}${ikon("sag", 20)}</button></li></ul>`;
+}
+function renderKasaDefteri() {
+  const d = kasaDefter(store), ym = todayStr().slice(0, 7);
+  const dugmeler = `<div class="pg-hizli kd-dugme">
+    <button class="pg-chip" data-kd="ev" type="button"><span>${ikon("ev", 22)}</span>Ev harcaması</button>
+    <button class="pg-chip" data-kd="peder" type="button"><span>${ikon("kisi", 22)}</span>Pedere verdim</button>
+    <button class="pg-chip" data-kd="sayim" type="button"><span>${ikon("para", 22)}</span>Kasayı say</button></div>
+    <div class="kd-diger"><button class="link-btn" data-kd="giris" type="button">Kasaya para koydum</button><button class="link-btn" data-kd="cikis" type="button">Kasadan para aldım</button></div>`;
+  if (!d.basladi) return pageHead("Kasa Defteri", null) + `<div class="card kd-basla"><p class="pl-soru">Elindeki bütün nakdi say ve yaz. Defter o paradan başlar; sonra topladığın nakit kendiliğinden eklenir, giderler, ev harcaman ve pedere verdiğin düşer.</p><button class="btn green lg pl-tam" data-kd="sayim" type="button">Kasayı say ve başla</button></div>`;
+  const sil = (x) => `<button class="pg-sil" data-kdsil="${esc(x.id)}" type="button" aria-label="Sil">${ikon("kapat")}</button>`;
+  const satir = (ad, alt, tutar, x) => `<div class="pg-satir"><div class="pg-mid"><b>${esc(ad)}</b>${alt ? `<span class="pg-alt">${esc(alt)}</span>` : ""}</div><b class="pg-tut ${tutar > 0 ? "kd-arti" : "kd-eksi"}">${kdIsaretli(tutar)}</b>${x ? sil(x) : ""}</div>`;
+  const gunler = [];
+  d.hareketler.slice().reverse().forEach((x) => { const g = localDateStr(new Date(x.tarih)); let k = gunler.find((y) => y.g === g); if (!k) gunler.push(k = { g, tarih: x.tarih, top: 0, ad: new Set(), diger: [] }); if (x.tur === "satis" || x.tur === "tahsilat") { k.top += x.tutar; k.ad.add(x.ad); } else k.diger.push(x); });
+  const gunHTML = gunler.map((k) => { const net = kurus(k.top + k.diger.reduce((a, x) => a + x.tutar, 0));
+    return `<div class="card kd-gun"><div class="kd-gunbas"><span>${isToday(k.tarih) ? "Bugün" : fmtDateShort(k.tarih)}</span><span>${net ? kdIsaretli(net) : money.format(0)}</span></div>${k.top ? satir("Toplanan nakit", k.ad.size + " müşteriden", kurus(k.top)) : ""}${k.diger.map((x) => satir(x.ad, x.not, x.tutar, KD_TUR[x.tur] ? x : null)).join("")}</div>`; }).join("") || `<div class="card gg-bos">Son sayımdan beri nakit hareketi yok.</div>`;
+  const evDiger = (store.kasaDefteri || []).filter((k) => k.tur === "ev" && localDateStr(new Date(k.tarih)).slice(0, 7) === ym).sort((a, b) => kdZaman(b.tarih) - kdZaman(a.tarih));
+  const evHTML = evDiger.map((k) => `<div class="pg-satir"><div class="pg-mid"><b>${esc(k.not || "Ev harcaması")}</b><span class="pg-alt">${fmtDateShort(k.tarih)}${kayitNakitMi(k) ? "" : " · " + (k.odeme === "POS" ? "Kart" : esc(k.odeme)) + ", kasadan çıkmadı"}</span></div><b class="pg-tut">${money.format(Number(k.tutar) || 0)}</b>${sil(k)}</div>`).join("") || `<p class="hint" style="padding:8px">Bu ay ev harcaması yazılmamış.</p>`;
+  const sy = d.sayimlar.slice().reverse(), syG = kdSayimHepsi ? sy : sy.slice(0, 5);
+  const syHTML = syG.map((x) => `<div class="pg-satir"><div class="pg-mid"><b>${money.format(x.tutar)}</b><span class="pg-alt">${fmtDate(x.tarih)}${x.fark == null ? " · başlangıç" : (x.fark ? " · olması gereken " + money.format(x.beklenen) : "")}</span></div><b class="pg-tut ${x.fark ? (x.fark > 0 ? "kd-arti" : "kd-eksi") : ""}">${x.fark == null ? "" : (x.fark ? money.format(Math.abs(x.fark)) + (x.fark > 0 ? " fazla" : " eksik") : "Tam")}</b>${sil(x)}</div>`).join("");
+  return pageHead("Kasa Defteri", null) +
+    `<section class="gg-ozet"><div class="gg-buyuk"><div class="stat gg-b gg-b1"><span class="s-label">Kasada olması gereken</span><span class="s-value">${money.format(d.kasada)}</span><span class="gg-not">Son sayım ${fmtDate(d.son.tarih)}: ${money.format(d.son.tutar)}</span></div>
+      <div class="stat gg-b"><span class="s-label">Bu ay ev harcaması</span><span class="s-value kd-orta">${money.format(kdAyToplam(store, "ev", ym))}</span></div>
+      <div class="stat gg-b"><span class="s-label">Bu ay pedere verilen</span><span class="s-value kd-orta">${money.format(kdAyToplam(store, "peder", ym))}</span></div></div></section>
+     <div class="card">${dugmeler}</div>
+     <h2 class="gg-bolum">Son sayımdan beri</h2>${gunHTML}
+     <h2 class="gg-bolum">Bu ayın ev harcamaları</h2><div class="card">${evHTML}</div>
+     <h2 class="gg-bolum">Sayımlar</h2><div class="card">${syHTML}${sy.length > syG.length ? `<button class="btn soft pl-tam" data-act="kdhepsi" type="button">Hepsini göster (${sy.length})</button>` : ""}</div>
+     <p class="hint pl-kasa-not">Yalnız nakit sayılır; kart ve havale kasaya girmez. Ev harcaması işin giderine yazılmaz, kârı düşürmez.</p>`;
+}
+const KD_FORM = {
+  ev: { baslik: "Ev harcaması", tutar: "Kaç ₺ harcadın?", not: "Ne aldın?", zorunlu: true },
+  peder: { baslik: "Pedere verdim", tutar: "Kaç ₺ verdin? (elden, nakit)", not: "Not (istersen)" },
+  sayim: { baslik: "Kasayı say", tutar: "Elinde toplam kaç ₺ nakit var?", not: "Not (istersen)" },
+  giris: { baslik: "Kasaya para koydum", tutar: "Kaç ₺?", not: "Bu para nereden geldi?", zorunlu: true },
+  cikis: { baslik: "Kasadan para aldım", tutar: "Kaç ₺?", not: "Ne için aldın?", zorunlu: true },
+};
+function kasaDefteriModal(tur) {
+  const f = KD_FORM[tur], d = kasaDefter(store), say = tur === "sayim";
+  // Sayımdan sonra akla gelen, sayımdan ÖNCE yapılmış harcama kasadan ikinci kez düşmesin.
+  const onceSor = !say && d.basladi && Date.now() - kdZaman(d.son.tarih) < 3 * 86400000;
+  openModal(f.baslik, `
+    <div class="field"><label>${f.tutar}</label><input id="kdTutar" type="number" step="0.01" inputmode="decimal" placeholder="0" /></div>
+    ${say && d.basladi ? `<p class="pl-soru" id="kdFark">Olması gereken: <b>${money.format(d.kasada)}</b></p>` : ""}
+    <div class="field"><label>${f.not}</label><input id="kdNot" /></div>
+    ${tur === "ev" ? `<div class="field"><label>Nasıl ödendi?</label>${turSeciciHTML("nakit")}</div>` : ""}
+    ${say ? "" : `<div class="field"><label>Tarih</label><input id="kdTarih" type="date" value="${todayStr()}" max="${todayStr()}" /></div>`}
+    ${onceSor ? `<label class="field-chk"><input id="kdOnce" type="checkbox" /> <span>Son sayımdan (${fmtDate(d.son.tarih)}) önceydi</span></label>` : ""}`, {
+    onMount: (ov) => {
+      turSeciciWire(ov); const t = ov.querySelector("#kdTutar"); t.focus();
+      const fk = ov.querySelector("#kdFark");
+      if (fk) t.addEventListener("input", () => { const v = kurus(Number(t.value) - d.kasada); fk.innerHTML = `Olması gereken: <b>${money.format(d.kasada)}</b>` + (t.value === "" ? "" : "<br>" + (v ? `<b class="${v > 0 ? "kd-arti" : "kd-eksi"}">${money.format(Math.abs(v))} ${v > 0 ? "fazla" : "eksik"}</b>` : "<b>Tam tuttu</b>")); });
+    },
+    onOk: (ov) => {
+      const ham = ov.querySelector("#kdTutar").value, tutar = kurus(ham), not = (ov.querySelector("#kdNot").value || "").trim();
+      if (ham === "" || !(say ? tutar >= 0 : tutar > 0)) { alert("Tutarı yaz."); return false; }
+      if (f.zorunlu && !not) { alert(f.not + " Yaz."); return false; }
+      const tv = say ? "" : ov.querySelector("#kdTarih").value, ok = ov.querySelector("#kdOnce");
+      const tarih = ok && ok.checked ? kdSayimOncesi(store) : (tv && tv !== todayStr() ? new Date(tv + "T12:00:00").toISOString() : new Date().toISOString());
+      const kayit = { id: genId(), tur: tur, tutar: tutar, not: not, tarih: tarih };
+      if (tur === "ev") { const o = ov.querySelector("#pTur").dataset.tur; kayit.odeme = o === "kart" ? "POS" : (o === "havale" ? "Havale" : "Nakit"); }
+      store.kasaDefteri = (store.kasaDefteri || []).concat([kayit]);
+      saveStore(); render();
+    },
+  });
+}
+function mountKasaDefteri() {
+  document.querySelectorAll("[data-kd]").forEach((b) => { b.onclick = () => kasaDefteriModal(b.dataset.kd); });
+  document.querySelectorAll("[data-kdsil]").forEach((b) => b.addEventListener("click", () => {
+    const k = (store.kasaDefteri || []).find((x) => x.id === b.dataset.kdsil); if (!k) return;
+    if (!confirm(KD_TUR[k.tur] + " · " + money.format(Number(k.tutar) || 0) + (k.not ? " · " + k.not : "") + "\nSilinsin mi?")) return;
+    store.kasaDefteri = store.kasaDefteri.filter((x) => x.id !== k.id); saveStore(); render();
+  }));
+  const h = document.querySelector('[data-act="kdhepsi"]'); if (h) h.addEventListener("click", () => { kdSayimHepsi = true; render(); });
 }
 /* Gün sonu: bugün satış var ama hiç gider yazılmamışsa hatırlat; oradan hızlıca yazılır. */
 function giderHatirlatModal(devam) {
@@ -5359,7 +5494,7 @@ async function esTamDegistir(yeni, etiket, beklenenTs) {
     birak(false);
   }
 }
-const ES_KOL_ADI = { sales: "satış", payments: "tahsilat", customers: "müşteri", products: "ürün", expenses: "gider", incomes: "gelir", purchases: "alış", firmalar: "firma", iadeler: "iade" };
+const ES_KOL_ADI = { sales: "satış", payments: "tahsilat", customers: "müşteri", products: "ürün", expenses: "gider", kasaDefteri: "kasa defteri", incomes: "gelir", purchases: "alış", firmalar: "firma", iadeler: "iade" };
 function esFarkMetni(fark) {
   const satir = (alan, baslik) => {
     const p = []; let diger = 0;
@@ -5855,6 +5990,7 @@ const PAGES = {
 
   gelirler: { render: () => gelirGiderPage("incomes", "Gelirler", "Gelir"), mount: () => mountCrud({ key: "incomes", stamp: true, fields: [{ key: "tur", label: "Gelir Türü", req: true }, { key: "not", label: "Not" }, { key: "tutar", label: "Tutar (₺)", type: "number", step: "0.01", req: true }, { key: "odeme", label: "Ödeme Tipi", type: "select", options: ["Nakit", "POS", "Havale"] }] }) },
   giderler: { render: renderGiderler, mount: mountGiderler },
+  "kasa-defteri": { render: renderKasaDefteri, mount: mountKasaDefteri },
 
   personeller: { render: () => crudPage({ title: "Personeller", key: "personeller", newLabel: "Yeni Personel", columns: ["Sıra", "Personel Kodu", "Personel Adı", "Toplam Satış", "Durum"], row: (p, i) => [i + 1, esc(p.kod || "P" + (i + 1)), esc(p.ad), money.format(store.sales.filter((s) => s.personelId === p.id).reduce((a, s) => a + s.toplam, 0)), (p.aktif === "0" ? "Pasif" : "Aktif")], fields: [{ key: "ad", label: "Personel Adı", req: true }, { key: "kod", label: "Personel Kodu" }, { key: "aktif", label: "Durum", type: "select", options: [{ v: "1", t: "Aktif" }, { v: "0", t: "Pasif" }] }] }), mount: () => mountCrud({ key: "personeller", fields: [{ key: "ad", label: "Personel Adı", req: true }, { key: "kod", label: "Personel Kodu" }, { key: "aktif", label: "Durum", type: "select", options: [{ v: "1", t: "Aktif" }, { v: "0", t: "Pasif" }] }] }) },
   gorevler: { render: () => renderGorevler(), mount: mountGorevler },
