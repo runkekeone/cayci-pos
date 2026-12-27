@@ -40,9 +40,11 @@ gider <tutar> <aciklama> [kategori]
 gelir <tutar> <aciklama> [tur]
 defter                       kasa defteri: kasada olması gereken nakit + son sayımdan beri hareketler + sayım farkları
 kasa-say <tutar> [not] [--saat=22:00]   eldeki nakit sayıldı (ilki defteri başlatır; sonrakiler farkı gösterir)
-ev <tutar> <ne> [--odeme=nakit|kart|havale] [--sayimdan-once]   EV/şahsi harcama: kasadan düşer, işletme gideri DEĞİL
+ev <tutar> <ne> [--hesap=<ad>] [--sayimdan-once]   EV/şahsi harcama: kasadan düşer, işletme gideri DEĞİL
 peder <tutar> [not] · kasa-koy <tutar> <ne> · kasa-al <tutar> <ne>   pedere elden verilen / kasaya konan / kasadan alınan
-sil-defter <kasa-say|ev|peder|kasa-koy|kasa-al> <tutar> [--tarih=]   yanlış defter kaydını geri al
+hesap-ekle <ad> <bakiye> · hesap-say <hesap> <bakiye> · para-aktar <kasa|hesap> <kasa|hesap> <tutar>   banka hesapları
+odenecek <tutar> <ne> [--vade=] · odendi <ne> [tutar] [--hesap=<ad>] [--is]   ödenecekler listesi; odendi ev harcaması yazar (--is: işletme gideri)
+sil-defter <kasa-say|hesap-say|ev|peder|kasa-koy|kasa-al|para-aktar|odenecek> <tutar> [--tarih=]   yanlış defter kaydını geri al
 sil-satis <belgeNo>          satışı geri al (stok + borç geri döner)
 sil-tahsilat <musteri> <tutar> [--tarih=YYYY-AA-GG]   gelmeyen/yanlış ödemeyi geri al (geri dönen kart çekimi): kayıt silinir, borç geri gelir
 iade <musteri> <urun> <adet> [fiyat]   müşteriden mal geri alındı: borçtan düşer, ciro/maliyet eksiye, stok geri (tahsilat DEĞİL)
@@ -69,7 +71,10 @@ kullanıcıya **mutlaka ilet** (fişin kendisine karışmaz, ayrı kanaldan geli
 veresiye ya da başkasının parasıyla alındıysa kullanıcıya sor, öyle yaz.
 
 **Kasa defteri (25.12.2026'dan beri):** kasada olması gereken = son sayım + sonraki nakit satış/tahsilat/gelir − nakit
-gider − peşin nakit mal − `ev` − `peder` ± diğer. Kart ve havale girmez. Kurallar:
+gider − peşin nakit mal − `ev` − `peder` ± diğer. Müşterinin kartla ödediği
+hiçbir yere girmez (pederin hesabına geçer); havalesi varsayılan hesaba ("Hesabım") kendiliğinden eklenir. Kurallar:
+- `defter` kasayı, hesapları (Hesabım, Eşimin hesabı), toplamı ve ödenecekleri gösterir. ev/peder/gider/kasa-koy/kasa-al `--hesap=<ad>` alır; yazılmazsa nakit.
+- Bankadan nakit çekme / yatırma `para-aktar`dır, harcama değil. "Şunu ödeyeceğim" → `odenecek`; ödeyince `odendi`.
 - **Ev harcaması `ev` ile yazılır, `gider` ile değil** (market, ev ihtiyacı, sigara, şahsi). `gider` yalnız işin gideri
   (yakıt, servis yemeği, araç) — kârdan düşer. Hangisi olduğu belli değilse sor.
 - Pedere elden para verilince `peder` yaz; yazılmazsa kasa olduğundan çok görünür.

@@ -34,6 +34,8 @@
  *   node babuco.js defter                      Kasa defteri: kasada olması gereken nakit + son sayımdan beri hareketler
  *   node babuco.js kasa-say <tutar> [not]      Sayılan nakdi yaz (ilki defteri başlatır)      (--kaydet)
  *   node babuco.js ev <tutar> <ne> | peder <tutar> [not] | kasa-koy / kasa-al <tutar> <ne>    (--kaydet)
+ *   node babuco.js hesap-ekle <ad> <bakiye> | hesap-say <hesap> <bakiye> | para-aktar <nereden> <nereye> <tutar>  (--kaydet)
+ *   node babuco.js odenecek <tutar> <ne> [--vade=YYYY-AA-GG] | odendi <ne> [tutar] [--hesap=ad] [--is]           (--kaydet)
  *   node babuco.js sil-defter <tur> <tutar> [--tarih=YYYY-AA-GG]                              (--kaydet)
  *   node babuco.js sil-satis <belgeNo>         Satışı geri al       (--kaydet)
  *   node babuco.js sil-tahsilat <musteri> <tutar>  Gelmeyen ödemeyi geri al (--tarih=, --kaydet)
@@ -282,37 +284,55 @@ function kasaHesap(store, from, to) {
   return r;
 }
 /* <kasa-defteri> ---------------------------------------------------------------------------------
-   KASA DEFTERİ — elde ne kadar NAKİT olması gerektiği. Bu blok public/toptanci/app.js ile tools/babuco.cjs'de
-   HARFİ HARFİNE aynıdır (testler/para/kasa-defteri.mjs denetler); değiştirirsen ikisini birlikte değiştir.
+   KASA DEFTERİ — elde ne kadar NAKİT olması gerektiği + banka hesapları + ödenecekler. Bu blok
+   public/toptanci/app.js ile tools/babuco.cjs'de HARFİ HARFİNE aynıdır (testler/para/kasa-defteri.mjs denetler);
+   değiştirirsen ikisini birlikte değiştir.
 
-   Kayıt: store.kasaDefteri = [{ id, tur, tutar, not, tarih, odeme? }]
-     sayim  elde sayılan nakit. İlk sayım defterin başlangıcıdır; sonrakiler hesabı sayılana eşitler.
-     ev     ev/şahsi harcama: kasadan düşer, işletme gideri DEĞİLDİR (kâr hesabına girmez).
-     peder  pedere elden verilen nakit.   giris / cikis  kasaya konan / kasadan alınan başka para.
+   store.hesaplar = [{ id, ad, varsayilan }]  (varsayılan: müşteri havalelerinin geldiği hesap)
+   store.kasaDefteri = [{ id, tur, tutar, not, tarih, odeme?, hesap? }]   hesap yoksa kayıt nakit kasanındır
+     sayim     elde sayılan nakit. İlk sayım defterin başlangıcıdır; sonrakiler hesabı sayılana eşitler.
+     bakiye    bir hesapta görülen para (hesabın "sayımı").
+     ev        ev/şahsi harcama: işletme gideri DEĞİLDİR (kâr hesabına girmez).
+     peder     pedere verilen.   giris / cikis  konan / alınan başka para.
+     aktar     { kaynak, hedef }: kasa ↔ hesap ya da hesap ↔ hesap ("kasa" = nakit).
+     odenecek  ileride ödenecek para; hiçbir yerden düşmez, ödenince silinip yerine ev/gider yazılır.
    Kasada olması gereken = son sayım + ondan SONRAKİ nakit hareketler (satış, tahsilat, gelir − gider − firmaya
-   ödeme − peşin mal; kurallar kasaHesap ile aynı) − ev − peder ± diğer. Kart ve havale girmez.
-   Sayımdan önceki tarihe yazılan kayıt sayılan paranın içindedir: kasayı değiştirmez, o sayımın farkını düzeltir. */
-const KD_TUR = { sayim: "Kasa sayımı", ev: "Ev harcaması", peder: "Pedere verilen", giris: "Kasaya konan", cikis: "Kasadan alınan" };
+   ödeme − peşin mal; kurallar kasaHesap ile aynı) − ev − peder ± diğer. Hesaplar aynı yoldan: son bakiye + sonraki
+   hareketler; varsayılan hesaba havaleler girer, nakit olmayan gider/ödeme oradan çıkar. Müşterinin KARTLA ödediği
+   hiçbirine girmez (o para pederin hesabına geçer).
+   Sayımdan önceki tarihe yazılan kayıt sayılan paranın içindedir: parayı değiştirmez, o sayımın farkını düzeltir. */
+const KD_TUR = { sayim: "Kasa sayımı", bakiye: "Hesap bakiyesi", ev: "Ev harcaması", peder: "Pedere verilen", giris: "Kasaya konan", cikis: "Kasadan alınan", aktar: "Para aktarma", odenecek: "Ödenecek" };
 function kdZaman(t) { const n = Date.parse(t); return isFinite(n) ? n : 0; }
-/** Bütün nakit hareketleri, eskiden yeniye: { z, tarih, tur, ad, not, tutar(+ girdi / − çıktı), id }. */
-function kdHareketler(st) {
-  const h = [], N = (v) => Number(v) || 0;
+function kdHesapVar(st) { const l = st.hesaplar || []; return (l.find((h) => h.varsayilan) || l[0] || {}).id || ""; }
+function kdYerAd(st, yer) { return yer === "kasa" ? "Kasa" : (((st.hesaplar || []).find((h) => h.id === yer) || {}).ad || "Hesap"); }
+/** Kaydın parası nereden/nereye: yazılı hesap, yoksa nakitse "kasa", değilse varsayılan hesap. */
+function kdYer(st, k) { return k.hesap || (kayitNakitMi(k) ? "kasa" : kdHesapVar(st)); }
+/** Bir yerin ("kasa" ya da hesap id'si) bütün hareketleri, eskiden yeniye: { z, tarih, tur, ad, not, tutar(+/−), id }. */
+function kdHareketler(st, yer) {
+  yer = yer || "kasa";
+  const h = [], N = (v) => Number(v) || 0, kasa = yer === "kasa", vars = !kasa && yer === kdHesapVar(st);
   const ekle = (k, tur, ad, tutar) => { const v = kurus(tutar); if (k.tarih && v) h.push({ z: kdZaman(k.tarih), tarih: k.tarih, tur: tur, ad: ad, not: String(k.not || ""), tutar: v, id: k.id }); };
   const mus = (id) => ((st.customers || []).find((c) => c.id === id) || {}).ad || "Perakende";
-  (st.sales || []).forEach((s) => ekle(s, "satis", mus(s.musteriId), N(s.odeme && s.odeme.nakit)));
-  (st.payments || []).forEach((p) => { if (tahsilatTuru(p) === "nakit") ekle(p, "tahsilat", mus(p.musteriId), N(p.tutar)); });
-  (st.incomes || []).forEach((e) => { if (kayitNakitMi(e)) ekle(e, "gelir", String(e.tur || "Gelir"), N(e.tutar)); });
-  (st.expenses || []).forEach((e) => { if (kayitNakitMi(e)) ekle(e, "gider", giderKategori(e), -N(e.tutar)); });
-  (st.firmaPayments || []).forEach((p) => { if (!p.odemeTuru || p.odemeTuru === "nakit") ekle(p, "firma", "Firmaya ödeme", -N(p.tutar)); });
-  (st.purchases || []).forEach((p) => { if (p.odeme === "pesin" && p.odemeTuru === "nakit") ekle(p, "alim", "Mal alımı", -N(p.toplam)); });
-  (st.kasaDefteri || []).forEach((k) => { if (k.tur !== "sayim" && KD_TUR[k.tur] && kayitNakitMi(k)) ekle(k, k.tur, KD_TUR[k.tur], (k.tur === "giris" ? 1 : -1) * N(k.tutar)); });
+  const buYer = (nakit) => (nakit ? kasa : vars);
+  (st.sales || []).forEach((s) => { const o = s.odeme || {}; if (kasa) ekle(s, "satis", mus(s.musteriId), N(o.nakit)); else if (vars && s.odemeAdi === "Havale") ekle(s, "satis", mus(s.musteriId), N(o.pos)); });
+  (st.payments || []).forEach((p) => { if (tahsilatTuru(p) === (kasa ? "nakit" : (vars ? "havale" : "-"))) ekle(p, "tahsilat", mus(p.musteriId), N(p.tutar)); });
+  (st.incomes || []).forEach((e) => { if (kdYer(st, e) === yer) ekle(e, "gelir", String(e.tur || "Gelir"), N(e.tutar)); });
+  (st.expenses || []).forEach((e) => { if (kdYer(st, e) === yer) ekle(e, "gider", giderKategori(e), -N(e.tutar)); });
+  (st.firmaPayments || []).forEach((p) => { if (buYer(!p.odemeTuru || p.odemeTuru === "nakit")) ekle(p, "firma", "Firmaya ödeme", -N(p.tutar)); });
+  (st.purchases || []).forEach((p) => { if (p.odeme === "pesin" && p.odemeTuru && buYer(p.odemeTuru === "nakit")) ekle(p, "alim", "Mal alımı", -N(p.toplam)); });
+  (st.kasaDefteri || []).forEach((k) => {
+    if (k.tur === "aktar") { if (k.kaynak !== k.hedef && (k.kaynak === yer || k.hedef === yer)) ekle(k, "aktar", kdYerAd(st, k.kaynak) + " → " + kdYerAd(st, k.hedef), (k.hedef === yer ? 1 : -1) * N(k.tutar)); return; }
+    if ((k.tur !== "ev" && k.tur !== "peder" && k.tur !== "giris" && k.tur !== "cikis") || kdYer(st, k) !== yer) return;
+    ekle(k, k.tur, kasa || k.tur === "ev" || k.tur === "peder" ? KD_TUR[k.tur] : (k.tur === "giris" ? "Hesaba gelen" : "Hesaptan çıkan"), (k.tur === "giris" ? 1 : -1) * N(k.tutar));
+  });
   return h.sort((a, b) => a.z - b.z);
 }
-/** Defterin hâli. Hiç sayım yoksa { basladi: false }. */
-function kasaDefter(st) {
-  const say = (st.kasaDefteri || []).filter((k) => k.tur === "sayim").slice().sort((a, b) => kdZaman(a.tarih) - kdZaman(b.tarih));
+/** Kasanın (ya da verilen hesabın) hâli. Hiç sayım/bakiye yoksa { basladi: false }. */
+function kasaDefter(st, yer) {
+  yer = yer || "kasa";
+  const say = (st.kasaDefteri || []).filter((k) => (yer === "kasa" ? k.tur === "sayim" : k.tur === "bakiye" && k.hesap === yer)).slice().sort((a, b) => kdZaman(a.tarih) - kdZaman(b.tarih));
   if (!say.length) return { basladi: false, sayimlar: [], hareketler: [], giren: 0, cikan: 0, kasada: 0, son: null };
-  const h = kdHareketler(st), topla = (d) => kurus(d.reduce((a, x) => a + x.tutar, 0));
+  const h = kdHareketler(st, yer), topla = (d) => kurus(d.reduce((a, x) => a + x.tutar, 0));
   const sayimlar = say.map((s, i) => {
     const r = { id: s.id, tarih: s.tarih, tutar: kurus(s.tutar), not: String(s.not || ""), beklenen: null, fark: null };
     if (i) {
@@ -326,10 +346,18 @@ function kasaDefter(st) {
   const giren = topla(yeni.filter((x) => x.tutar > 0)), cikan = topla(yeni.filter((x) => x.tutar < 0));
   return { basladi: true, son: son, sayimlar: sayimlar, hareketler: yeni, giren: giren, cikan: kurus(-cikan), kasada: kurus(son.tutar + giren + cikan) };
 }
-/** Bir ayın (YYYY-AA) toplamı: "ev" → bütün ev harcaması (kartla olan dahil), "peder" → pedere verilen. */
+/** Bütün para: kasa + hesaplar, ödenecekler ve onlar çıkınca kalan. */
+function kdOzet(st) {
+  const kasa = kasaDefter(st).kasada;
+  const hesaplar = (st.hesaplar || []).map((h) => { const d = kasaDefter(st, h.id); return { id: h.id, ad: h.ad, varsayilan: h.id === kdHesapVar(st), basladi: d.basladi, bakiye: d.kasada, son: d.son ? d.son.tarih : null }; });
+  const odenecek = (st.kasaDefteri || []).filter((k) => k.tur === "odenecek").map((k) => ({ id: k.id, ad: String(k.not || "Ödenecek"), tutar: kurus(k.tutar), vade: String(k.vade || "") })).sort((a, b) => (a.vade || "9999") < (b.vade || "9999") ? -1 : ((a.vade || "9999") > (b.vade || "9999") ? 1 : 0));
+  const toplam = kurus(hesaplar.reduce((a, h) => a + h.bakiye, kasa)), odenecekToplam = kurus(odenecek.reduce((a, k) => a + k.tutar, 0));
+  return { kasa: kasa, hesaplar: hesaplar, toplam: toplam, odenecek: odenecek, odenecekToplam: odenecekToplam, kalan: kurus(toplam - odenecekToplam) };
+}
+/** Bir ayın (YYYY-AA) toplamı: "ev" → bütün ev harcaması (hesaptan ödenen dahil), "peder" → pedere verilen. */
 function kdAyToplam(st, tur, ym) { return kurus((st.kasaDefteri || []).filter((k) => k.tur === tur && k.tarih && localDateStr(new Date(k.tarih)).slice(0, 7) === ym).reduce((a, k) => a + (Number(k.tutar) || 0), 0)); }
-/** "Son sayımdan önce harcadım" denince yazılacak zaman: sayımın bir saniye öncesi. */
-function kdSayimOncesi(st) { const d = kasaDefter(st); return d.basladi ? new Date(kdZaman(d.son.tarih) - 1000).toISOString() : null; }
+/** "Son sayımdan önce harcadım" denince yazılacak zaman: o yerin son sayımından bir saniye öncesi. */
+function kdSayimOncesi(st, yer) { const d = kasaDefter(st, yer); return d.basladi ? new Date(kdZaman(d.son.tarih) - 1000).toISOString() : null; }
 /* </kasa-defteri> */
 /* ---- vade (ilk giren ilk kapanır) + limit ---- */
 const VADE_VARSAYILAN = 30;
@@ -697,7 +725,19 @@ function satisIsle(store, h) {
 }
 
 /* ---------- kasa defteri komut yardımcıları ---------- */
-const KD_KOMUT = { "kasa-say": "sayim", ev: "ev", peder: "peder", "kasa-koy": "giris", "kasa-al": "cikis" };
+const KD_KOMUT = { "kasa-say": "sayim", "hesap-say": "bakiye", ev: "ev", peder: "peder", "kasa-koy": "giris", "kasa-al": "cikis", "para-aktar": "aktar", odenecek: "odenecek" };
+/** "kasa"/"nakit" ya da hesap adı → "kasa" | hesap id. */
+function kdYerBul(store, ad) { return /^(kasa|nakit)$/.test(norm(ad)) ? "kasa" : tekEslesme(store.hesaplar || [], ad, "ad", "Hesap").id; }
+/** --hesap=ad · --kart/--havale/--odeme= (hesap yazılmamışsa varsayılan hesap) → { yer, odeme }. */
+function kdOdemeArg(store) {
+  const h = (args.find((a) => a.indexOf("--hesap=") === 0) || "").slice(8);
+  const o = args.indexOf("--kart") >= 0 ? "kart" : (args.indexOf("--havale") >= 0 ? "havale" : (args.find((a) => a.indexOf("--odeme=") === 0) || "").slice(8).toLocaleLowerCase("tr-TR"));
+  const odeme = ({ "": "Nakit", nakit: "Nakit", kart: "POS", pos: "POS", havale: "Havale", eft: "Havale" })[o];
+  if (!odeme) throw new Error("--odeme= nakit | kart | havale");
+  const yer = h ? kdYerBul(store, h) : (odeme === "Nakit" ? "kasa" : kdHesapVar(store));
+  if (h && o && (yer === "kasa") !== (odeme === "Nakit")) throw new Error("--hesap ile --odeme birbirini tutmuyor.");
+  return { yer: yer, odeme: yer === "kasa" ? "Nakit" : (odeme === "Nakit" ? "Havale" : odeme) };
+}
 /** "95.000" / "95000" / "3.200,50" → sayı ("95.000" doksan beş bindir, doksan beş değil). */
 function kdTutar(m) {
   let s = String(m == null ? "" : m).trim().replace(/\s|₺|tl$/gi, "");
@@ -708,8 +748,8 @@ function kdTutar(m) {
 /** Türkiye saatiyle "25.12.2026 22:00". */
 function kdYaz(iso) { const g = istGunSaat(new Date(iso)), p = g.gun.split("-"); return p[2] + "." + p[1] + "." + p[0] + " " + g.saat.slice(0, 2) + ":" + g.saat.slice(2, 4); }
 /** Kaydın zamanı: --sayimdan-once · --tarih=YYYY-AA-GG [--saat=SS:DD] (Türkiye saati; başka gün için saat yoksa 12:00) · yoksa şimdi. */
-function kdTarihArg(store) {
-  if (args.indexOf("--sayimdan-once") >= 0) { const t = kdSayimOncesi(store); if (!t) throw new Error("Daha hic kasa sayimi yok."); return t; }
+function kdTarihArg(store, yer) {
+  if (args.indexOf("--sayimdan-once") >= 0) { const t = kdSayimOncesi(store, yer); if (!t) throw new Error("Daha hic sayim yok."); return t; }
   const g = (args.find((a) => a.indexOf("--tarih=") === 0) || "").slice(8), s = (args.find((a) => a.indexOf("--saat=") === 0) || "").slice(7);
   if (!g && !s) return new Date().toISOString();
   const bugun = istGunSaat().gun;
@@ -719,12 +759,18 @@ function kdTarihArg(store) {
   if (d.getTime() > Date.now() + 60000) throw new Error("Zaman gelecekte: " + kdYaz(d.toISOString()));
   return d.toISOString();
 }
-/** Kayıt kasayı nasıl değiştiriyor. */
-function kdGecis(once, sonra) {
-  if (!sonra.basladi) { console.log("Kasa   : defter daha başlamadı (ilk sayım bekleniyor)"); return; }
-  console.log("Kasa   : " + (once.basladi ? money(once.kasada) + " -> " : "") + money(sonra.kasada) + (once.basladi && once.kasada === sonra.kasada ? "  (değişmedi)" : ""));
-  const f0 = once.basladi && once.son.fark, f1 = sonra.son.fark;
-  if (once.basladi && once.son.id === sonra.son.id && f0 !== f1) console.log("Son sayımın farkı: " + money(f0) + " -> " + money(f1));
+/** Kayıt parayı nasıl değiştiriyor: önceki hâl kdFoto ile alınır, değişen her yer (kasa + hesaplar) yazılır. */
+function kdFoto(store) { const o = { kasa: kasaDefter(store) }; (store.hesaplar || []).forEach((h) => { o[h.id] = kasaDefter(store, h.id); }); return o; }
+function kdGecis(store, once) {
+  let yazildi = false;
+  Object.entries(kdFoto(store)).forEach(([yer, y]) => {
+    const e = once[yer] || { basladi: false }, ad = kdYerAd(store, yer);
+    if (!y.basladi) return;
+    if (!e.basladi) { console.log(ad + ": " + money(y.kasada)); yazildi = true; return; }
+    if (e.kasada !== y.kasada) { console.log(ad + ": " + money(e.kasada) + " -> " + money(y.kasada)); yazildi = true; }
+    if (e.son.id === y.son.id && e.son.fark !== y.son.fark) { console.log(ad + " son sayımın farkı: " + money(e.son.fark) + " -> " + money(y.son.fark)); yazildi = true; }
+  });
+  if (!yazildi) console.log(kasaDefter(store).basladi ? "Kasa ve hesaplar değişmedi." : "Kasa defteri daha başlamadı (ilk sayım bekleniyor).");
 }
 
 /* ---------- komutlar ---------- */
@@ -1986,13 +2032,22 @@ function stkSiparisKod(o) { const s = String(o.orderId || o.id || "").replace(/[
   /* ---------- KASA DEFTERİ (panel: Kasa Defteri ekranı; hesap <kasa-defteri> bloğunda) ---------- */
   if (komut === "defter") {
     const d = kasaDefter(store);
-    if (args.indexOf("--json") !== -1) { console.log(JSON.stringify(d)); return; }
+    const oz = kdOzet(store);
+    if (args.indexOf("--json") !== -1) { console.log(JSON.stringify(args.indexOf("--ozet") !== -1 ? oz : d)); return; }
     if (!d.basladi) { console.log("Kasa defteri daha başlamadı. Eldeki nakit sayılınca: node tools/babuco.cjs kasa-say <tutar> --kaydet"); return; }
     const isaret = (v) => (v > 0 ? "+" : "−") + money(Math.abs(v)), L = ["# Kasa Defteri", ""];
     L.push("| | |", "|---|---|", "| Son sayım (" + kdYaz(d.son.tarih) + ") | " + money(d.son.tutar) + " |", "| Sonradan giren | +" + money(d.giren) + " |", "| Sonradan çıkan | −" + money(d.cikan) + " |", "| **Kasada olması gereken** | **" + money(d.kasada) + "** |", "");
+    if (oz.hesaplar.length || oz.odenecek.length) {
+      L.push("## Bütün para", "", "| Nerede | Tutar |", "|---|---|", "| Kasa (nakit) | " + money(oz.kasa) + " |");
+      oz.hesaplar.forEach((h) => L.push("| " + h.ad + " | " + (h.basladi ? money(h.bakiye) : "bakiye yazılmamış") + " |"));
+      L.push("| **Toplam** | **" + money(oz.toplam) + "** |");
+      if (oz.odenecek.length) { oz.odenecek.forEach((k) => L.push("| Ödenecek: " + k.ad + (k.vade ? " (" + k.vade.slice(8) + "." + k.vade.slice(5, 7) + ")" : "") + " | −" + money(k.tutar) + " |")); L.push("| **Ödenecekler çıkınca** | **" + money(oz.kalan) + "** |"); }
+      L.push("");
+      oz.hesaplar.forEach((h) => { const hd = kasaDefter(store, h.id); if (!hd.hareketler.length) return; L.push("### " + h.ad + " — " + kdYaz(h.son) + " bakiyesinden beri", "", "| Gün | Ne | Tutar |", "|---|---|---|"); hd.hareketler.forEach((x) => L.push("| " + kdYaz(x.tarih).slice(0, 5) + " | " + x.ad + (x.not ? " · " + x.not : "") + " | " + isaret(x.tutar) + " |")); L.push(""); });
+    }
     if (d.hareketler.length) {
       /* Satış + tahsilat gün gün tek satır; kasadan çıkanlar ve elle girilenler tek tek. */
-      L.push("## Son sayımdan beri", "", "| Gün | Ne | Tutar |", "|---|---|---|");
+      L.push("## Kasa — son sayımdan beri", "", "| Gün | Ne | Tutar |", "|---|---|---|");
       const gunler = []; d.hareketler.forEach((x) => { const g = istGunSaat(new Date(x.tarih)).gun; let k = gunler.find((y) => y.g === g); if (!k) gunler.push(k = { g: g, top: 0, ad: new Set(), diger: [] }); if (x.tur === "satis" || x.tur === "tahsilat") { k.top += x.tutar; k.ad.add(x.ad); } else k.diger.push(x); });
       gunler.forEach((k) => { const gg = k.g.slice(8) + "." + k.g.slice(5, 7); if (k.top) L.push("| " + gg + " | Toplanan nakit (" + k.ad.size + " müşteri) | " + isaret(kurus(k.top)) + " |"); k.diger.forEach((x) => L.push("| " + gg + " | " + x.ad + (x.not ? " · " + x.not : "") + " | " + isaret(x.tutar) + " |")); });
       L.push("");
@@ -2004,26 +2059,62 @@ function stkSiparisKod(o) { const s = String(o.orderId || o.id || "").replace(/[
     console.log(L.join("\n"));
     return;
   }
+  /* hesap-ekle <ad> <bakiye> [--varsayilan]: banka hesabı aç (ilk açılan varsayılandır: müşteri havaleleri oraya girer). */
+  if (komut === "hesap-ekle") {
+    const ad = String(pos[1] || "").trim(), tutar = kdTutar(pos[2]), l = store.hesaplar || [];
+    if (!ad || !(tutar >= 0)) throw new Error("Kullanim: hesap-ekle <ad> <bakiye> [--varsayilan]");
+    if (/^(kasa|nakit)$/.test(norm(ad)) || l.some((h) => norm(h.ad) === norm(ad))) throw new Error("Bu adda hesap var: " + ad);
+    const vars = !l.length || args.indexOf("--varsayilan") >= 0, id = genId(store);
+    store.hesaplar = l.map((h) => (vars && h.varsayilan ? Object.assign({}, h, { varsayilan: false }) : h)).concat([{ id: id, ad: ad, varsayilan: vars }]);
+    store.kasaDefteri = (store.kasaDefteri || []).concat([{ id: genId(store), tur: "bakiye", hesap: id, tutar: tutar, not: "", tarih: kdTarihArg(store, id) }]);
+    console.log("Yeni hesap: " + ad + " · " + money(tutar) + (vars ? " · müşteri havaleleri buraya girer" : "") + "\nToplam para: " + money(kdOzet(store).toplam));
+    if (!kaydet) { provaUyari('hesap-ekle "' + ad + '" ' + tutar); return; }
+    const y = await storeYaz(store, updatedAt);
+    console.log("\nKAYDEDILDI · yedek: " + path.basename(y.yedek));
+    return;
+  }
+  /* odendi <ne> [tutar] [--hesap=ad] [--is]: ödeneceği kapatır, yerine ev harcaması (--is: işletme gideri) yazar. */
+  if (komut === "odendi") {
+    const aday = tekEslesme((store.kasaDefteri || []).filter((k) => k.tur === "odenecek"), pos[1], "not", "Odenecek");
+    const tutar = pos[2] ? kdTutar(pos[2]) : kurus(aday.tutar), o = kdOdemeArg(store), is = args.indexOf("--is") >= 0, once = kdFoto(store);
+    if (!(tutar > 0)) throw new Error("Tutar gecersiz: " + pos[2]);
+    const kayit = { id: genId(store), tutar: tutar, not: aday.not, odeme: o.odeme, tarih: kdTarihArg(store, o.yer) };
+    if (o.yer && o.yer !== "kasa") kayit.hesap = o.yer;
+    if (is) store.expenses.push(Object.assign(kayit, { kategori: aday.not, tur: aday.not })); else store.kasaDefteri.push(Object.assign(kayit, { tur: "ev" }));
+    store.kasaDefteri = store.kasaDefteri.filter((k) => k.id !== aday.id);
+    console.log("Ödendi: " + aday.not + " · " + money(tutar) + " · " + (o.yer === "kasa" ? "nakit" : kdYerAd(store, o.yer)) + " · " + (is ? "işletme gideri (kârdan düşer)" : "ev harcaması"));
+    kdGecis(store, once);
+    if (!kaydet) { provaUyari('odendi "' + aday.not + '" ' + tutar); return; }
+    const y = await storeYaz(store, updatedAt);
+    console.log("\nKAYDEDILDI · yedek: " + path.basename(y.yedek));
+    return;
+  }
   if (KD_KOMUT[komut]) {
-    const tur = KD_KOMUT[komut], tutar = kdTutar(pos[1]), not = pos.slice(2).join(" "), once = kasaDefter(store);
-    if (tur === "sayim" ? !(tutar >= 0) : !(tutar > 0)) throw new Error("Tutar gecersiz: " + pos[1]);
-    if (!not && (tur === "ev" || tur === "giris" || tur === "cikis")) throw new Error("Ne icin oldugu gerekli: " + komut + " <tutar> <aciklama>");
-    const oArg = args.indexOf("--kart") >= 0 ? "kart" : (args.indexOf("--havale") >= 0 ? "havale" : (args.find((a) => a.indexOf("--odeme=") === 0) || "").slice(8).toLocaleLowerCase("tr-TR"));
-    const odeme = ({ "": "Nakit", nakit: "Nakit", kart: "POS", pos: "POS", havale: "Havale", eft: "Havale" })[oArg];
-    if (!odeme) throw new Error("--odeme= nakit | kart | havale");
-    if (odeme !== "Nakit" && tur !== "ev") throw new Error("Kasa defteri yalniz nakit tutar; --odeme sadece 'ev' icin.");
-    const tarih = kdTarihArg(store);
-    const kayit = { id: genId(store), tur: tur, tutar: tutar, not: not, tarih: tarih };
-    if (tur === "ev") kayit.odeme = odeme;
+    /* hesap-say <hesap> <tutar> · para-aktar <nereden> <nereye> <tutar> · ötekiler: <tutar> [not] */
+    const tur = KD_KOMUT[komut], say = tur === "sayim" || tur === "bakiye", kay = tur === "bakiye" ? 1 : (tur === "aktar" ? 2 : 0);
+    const tutar = kdTutar(pos[1 + kay]), not = pos.slice(2 + kay).join(" "), once = kdFoto(store);
+    if (say ? !(tutar >= 0) : !(tutar > 0)) throw new Error("Tutar gecersiz: " + pos[1 + kay]);
+    if (!not && ["ev", "giris", "cikis", "odenecek"].indexOf(tur) >= 0) throw new Error("Ne icin oldugu gerekli: " + komut + " <tutar> <aciklama>");
+    const hesapli = ["ev", "peder", "giris", "cikis"].indexOf(tur) >= 0;
+    if (!hesapli && args.some((a) => /^--(hesap=|odeme=|kart$|havale$)/.test(a))) throw new Error("--hesap / --odeme bu komutta kullanilmaz.");
+    const o = hesapli ? kdOdemeArg(store) : { yer: tur === "bakiye" ? kdYerBul(store, pos[1]) : "kasa", odeme: "" };
+    if (tur === "bakiye" && o.yer === "kasa") throw new Error("Nakit icin kasa-say kullan.");
+    if (hesapli && !o.yer && tur !== "ev") throw new Error("Hesap yok; once hesap-ekle.");
+    const kayit = { id: genId(store), tur: tur, tutar: tutar, not: not, tarih: tur === "odenecek" ? new Date().toISOString() : kdTarihArg(store, o.yer) };
+    if (hesapli) { kayit.odeme = o.odeme; if (o.yer && o.yer !== "kasa") kayit.hesap = o.yer; }
+    if (tur === "bakiye") kayit.hesap = o.yer;
+    if (tur === "aktar") { kayit.kaynak = kdYerBul(store, pos[1]); kayit.hedef = kdYerBul(store, pos[2]); if (kayit.kaynak === kayit.hedef) throw new Error("Nereden ve nereye ayni."); }
+    if (tur === "odenecek") { const v = (args.find((a) => a.indexOf("--vade=") === 0) || "").slice(7); if (v && (!/^\d{4}-\d{2}-\d{2}$/.test(v) || isNaN(new Date(v)))) throw new Error("--vade=YYYY-AA-GG"); if (v) kayit.vade = v; }
     store.kasaDefteri = (store.kasaDefteri || []).concat([kayit]);
-    const d = kasaDefter(store);
-    console.log(KD_TUR[tur] + ": " + money(tutar) + (not ? " · " + not : "") + (odeme !== "Nakit" ? " · " + odeme + " (kasadan çıkmaz)" : "") + "\nZaman : " + kdYaz(tarih));
-    if (tur === "sayim") {
-      const s = d.sayimlar.find((x) => x.id === kayit.id);
-      if (s.fark == null) console.log("Kasa defteri bu paradan başlıyor.");
+    const nerede = tur === "aktar" ? " · " + kdYerAd(store, kayit.kaynak) + " → " + kdYerAd(store, kayit.hedef) : (kayit.hesap ? " · " + kdYerAd(store, kayit.hesap) : (hesapli && o.odeme !== "Nakit" ? " · " + o.odeme + " (kasadan çıkmaz)" : ""));
+    console.log(KD_TUR[tur] + ": " + money(tutar) + (not ? " · " + not : "") + nerede + (tur === "odenecek" ? (kayit.vade ? "\nSon gün: " + kayit.vade : "") : "\nZaman : " + kdYaz(kayit.tarih)));
+    if (say) {
+      const s = kasaDefter(store, o.yer).sayimlar.find((x) => x.id === kayit.id);
+      if (s.fark == null) console.log(tur === "sayim" ? "Kasa defteri bu paradan başlıyor." : "Hesap bu bakiyeden başlıyor.");
       else console.log("Olması gereken: " + money(s.beklenen) + "\nFark          : " + (s.fark ? (s.fark > 0 ? "+" : "−") + money(Math.abs(s.fark)) + (s.fark > 0 ? " (fazla)" : " (eksik)") : "yok, tam tuttu"));
-    } else kdGecis(once, d);
-    if (!kaydet) { provaUyari(komut + " " + tutar + (not ? ' "' + not + '"' : "")); return; }
+    } else if (tur === "odenecek") { const oz = kdOzet(store); console.log("Bütün para " + money(oz.toplam) + " · ödenecekler " + money(oz.odenecekToplam) + " · onlar çıkınca " + money(oz.kalan)); }
+    else kdGecis(store, once);
+    if (!kaydet) { provaUyari(komut + " " + pos.slice(1).map((x) => (/\s/.test(x) ? '"' + x + '"' : x)).join(" ")); return; }
     const y = await storeYaz(store, updatedAt);
     console.log("\nKAYDEDILDI · yedek: " + path.basename(y.yedek));
     return;
@@ -2031,14 +2122,14 @@ function stkSiparisKod(o) { const s = String(o.orderId || o.id || "").replace(/[
   /* sil-defter <tur> <tutar> [--tarih=]: yanlış yazılan defter kaydı. Tek kayda uymalı. */
   if (komut === "sil-defter") {
     const tur = KD_KOMUT[pos[1]] || (KD_TUR[pos[1]] ? pos[1] : null), tutar = kdTutar(pos[2]);
-    if (!tur || !(tutar >= 0)) throw new Error("Kullanim: sil-defter <kasa-say|ev|peder|kasa-koy|kasa-al> <tutar> [--tarih=YYYY-AA-GG]");
+    if (!tur || !(tutar >= 0)) throw new Error("Kullanim: sil-defter <kasa-say|hesap-say|ev|peder|kasa-koy|kasa-al|para-aktar|odenecek> <tutar> [--tarih=YYYY-AA-GG]");
     const gun = (args.find((a) => a.indexOf("--tarih=") === 0) || "").slice(8) || istGunSaat().gun;
-    const aday = (store.kasaDefteri || []).filter((k) => k.tur === tur && kurus(k.tutar) === tutar && istGunSaat(new Date(k.tarih)).gun === gun);
+    const aday = (store.kasaDefteri || []).filter((k) => k.tur === tur && kurus(k.tutar) === tutar && (tur === "odenecek" || istGunSaat(new Date(k.tarih)).gun === gun));
     if (aday.length !== 1) throw new Error(aday.length ? "Bu gune ayni tutarda " + aday.length + " kayit var; panelden sil." : "Kayit bulunamadi: " + KD_TUR[tur] + " · " + money(tutar) + " · " + gun);
-    const once = kasaDefter(store);
+    const once = kdFoto(store);
     store.kasaDefteri = store.kasaDefteri.filter((k) => k.id !== aday[0].id);
     console.log("SILINECEK: " + KD_TUR[tur] + " · " + money(tutar) + (aday[0].not ? " · " + aday[0].not : "") + " · " + kdYaz(aday[0].tarih));
-    kdGecis(once, kasaDefter(store));
+    kdGecis(store, once);
     if (!kaydet) { provaUyari("sil-defter " + pos[1] + " " + tutar + " --tarih=" + gun); return; }
     const y = await storeYaz(store, updatedAt);
     console.log("\nSILINDI · yedek: " + path.basename(y.yedek));
@@ -2065,11 +2156,12 @@ function stkSiparisKod(o) { const s = String(o.orderId || o.id || "").replace(/[
     const odemeAd = ({ "": "Nakit", nakit: "Nakit", kart: "POS", pos: "POS", havale: "Havale", eft: "Havale" })[args.indexOf("--kart") >= 0 ? "kart" : (args.indexOf("--havale") >= 0 ? "havale" : oArg)];
     if (!odemeAd) throw new Error("--odeme= nakit | kart | havale");
     console.log((komut === "gider" ? "Gider" : "Gelir") + ": " + money(tutar) + " · " + aciklama + " · " + etiket + (odemeAd !== "Nakit" ? " · " + odemeAd + " (kasadan çıkmaz)" : ""));
-    const kdOnce = kasaDefter(store);
-    const kayit = { id: genId(store), tutar: tutar, not: aciklama, odeme: odemeAd, tarih: args.indexOf("--sayimdan-once") >= 0 ? kdTarihArg(store) : new Date().toISOString() };
+    const kdOnce = kdFoto(store), hArg = args.some((a) => a.indexOf("--hesap=") === 0) ? kdOdemeArg(store) : null;
+    const kayit = { id: genId(store), tutar: tutar, not: aciklama, odeme: hArg ? hArg.odeme : odemeAd, tarih: args.indexOf("--sayimdan-once") >= 0 ? kdTarihArg(store, hArg ? hArg.yer : (odemeAd === "Nakit" ? "kasa" : kdHesapVar(store))) : new Date().toISOString() };
+    if (hArg && hArg.yer !== "kasa") kayit.hesap = hArg.yer;
     if (komut === "gider") { kayit.kategori = etiket; kayit.tur = etiket; store.expenses.push(kayit); }
     else { kayit.tur = etiket; store.incomes.push(kayit); }
-    if (kdOnce.basladi) kdGecis(kdOnce, kasaDefter(store));
+    if (kdOnce.kasa.basladi) kdGecis(store, kdOnce);
     if (!kaydet) { provaUyari(komut + " " + tutar + ' "' + aciklama + '"'); return; }
     const y = await storeYaz(store, updatedAt);
     console.log("\nKAYDEDILDI · yedek: " + path.basename(y.yedek));
@@ -2611,5 +2703,5 @@ function stkSiparisKod(o) { const s = String(o.orderId || o.id || "").replace(/[
     return;
   }
 
-  console.log("Bilinmeyen komut: " + komut + "\nKomutlar: durum | rapor | kasa | aylik | haftalik | musteritablo | musteri | musteri-ekle | ekstre | tahsilat-listesi | limit |\n          urun | urun-ekle | urun-fiyat | ozel-fiyat | toplu-zam | fiyat-kontrol | fiyat-gecmisi |\n          satis | kalem-ekle | sil-satis | iade | tahsilat | sil-tahsilat | gider | gelir | sabit-gider |\n          defter | kasa-say | ev | peder | kasa-koy | kasa-al | sil-defter |\n          alim | alislar | sil-alim | sayim | eksi-stok | aktar | alinacaklar | kritik-oner |\n          siparisler | siparis-onayla | siparis-dagitim | siparis-teslim | siparis-kapat | siparis-esitle |\n          yedekler | yedek-al | geri-yukle");
+  console.log("Bilinmeyen komut: " + komut + "\nKomutlar: durum | rapor | kasa | aylik | haftalik | musteritablo | musteri | musteri-ekle | ekstre | tahsilat-listesi | limit |\n          urun | urun-ekle | urun-fiyat | ozel-fiyat | toplu-zam | fiyat-kontrol | fiyat-gecmisi |\n          satis | kalem-ekle | sil-satis | iade | tahsilat | sil-tahsilat | gider | gelir | sabit-gider |\n          defter | kasa-say | ev | peder | kasa-koy | kasa-al | hesap-ekle | hesap-say | para-aktar | odenecek | odendi | sil-defter |\n          alim | alislar | sil-alim | sayim | eksi-stok | aktar | alinacaklar | kritik-oner |\n          siparisler | siparis-onayla | siparis-dagitim | siparis-teslim | siparis-kapat | siparis-esitle |\n          yedekler | yedek-al | geri-yukle");
 })().catch((e) => { console.error("\nHATA: " + e.message); process.exitCode = 1; });   // exit() değil: Windows + Node 24, ağ isteğinden hemen sonra exit çağrılınca çöküyor

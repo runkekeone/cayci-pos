@@ -64,6 +64,9 @@
 .gg-buyuk .s-value.kd-orta { font-size: 19px; }
 .kd-diger { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; }
 .kd-diger .link-btn { min-height: 44px; font-size: 13.5px; text-decoration: underline; padding: 0 4px; }
+.field-chk[hidden] { display: none; }
+.kd-kucuk { flex: 0 0 auto; min-height: 44px; padding: 0 12px; font-size: 13.5px; }
+.kd-hh summary { padding: 12px 0; font-weight: 700; color: var(--brand-dark); cursor: pointer; min-height: 20px; }
 .kd-gun { margin-bottom: 10px; }
 .kd-gunbas { display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; color: #5a6470; padding-bottom: 6px; border-bottom: 1px solid var(--line-soft); }
 .kd-arti { color: var(--green-d); }

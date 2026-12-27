@@ -94,6 +94,50 @@ try {
   d.esit(await p.evaluate(() => store.kasaDefteri.length), say - 1, "panelden kayıt siliniyor");
 } finally { await o.kapat(); }
 
+/* ---- 3) Hesaplar, aktarma, ödenecekler ---- */
+const h = await ortam(senaryo());
+try {
+  const p = h.page, oz = async () => JSON.parse((await h.arac(["defter", "--json", "--ozet"])).cikti), K = (...a) => h.arac([...a, "--kaydet"]);
+  await K("hesap-ekle", "Hesabım", "9.000"); await K("hesap-ekle", "Eşimin hesabı", "18.000");
+  let z = await oz();
+  d.esit([z.kasa, z.hesaplar.map((x) => [x.ad, x.bakiye, x.varsayilan]), z.toplam], [104300, [["Hesabım", 9000, true], ["Eşimin hesabı", 18000, false]], 131300], "iki hesap açıldı; eski havaleler (900) bakiyenin içinde sayıldı, kasa değişmedi");
+  d.dogru((await h.arac(["hesap-ekle", "hesabım", "5"])).kod !== 0, "aynı adda ikinci hesap açılmıyor");
+  await K("tahsilat", "Örnek Çay Ocağı", "2000", "--tur=havale"); await K("tahsilat", "Örnek Çay Ocağı", "700", "--tur=kart");
+  z = await oz(); d.esit([z.kasa, z.hesaplar[0].bakiye, z.hesaplar[1].bakiye], [104300, 11000, 18000], "müşteri havalesi Hesabım'a eklendi; kart hiçbirine girmedi (pederin)");
+  await K("ev", "500", "Eczane", "--hesap=eşimin"); await K("ev", "300", "Benzinlik market", "--kart"); await K("para-aktar", "kasa", "Hesabım", "4.300");
+  z = await oz(); d.esit([z.kasa, z.hesaplar[0].bakiye, z.hesaplar[1].bakiye, z.toplam], [100000, 15000, 17500, 132500], "ev harcaması seçilen hesaptan düştü; aktarma toplamı değiştirmedi");
+  const e0 = h.bulut.deger("babuco:store").expenses.length;
+  await K("odenecek", "5.100", "Elektrik"); await K("odenecek", "7.000", "Sigorta", "--vade=2027-01-05");
+  z = await oz(); d.esit([z.toplam, z.odenecek.map((x) => x.ad), z.odenecekToplam, z.kalan], [132500, ["Sigorta", "Elektrik"], 12100, 120400], "ödenecekler parayı düşürmüyor, 'çıkınca kalan'ı gösteriyor");
+  await K("odendi", "Elektrik", "--hesap=Hesabım");
+  z = await oz(); d.esit([z.hesaplar[0].bakiye, z.odenecek.length, z.toplam], [9900, 1, 127400], "ödenince listeden çıktı, hesaptan bir kez düştü");
+  d.esit(h.bulut.deger("babuco:store").expenses.length, e0, "ev ödemesi işletme giderine yazılmadı");
+  const pr = await h.arac(["hesap-say", "eşimin", "17.000"]); d.dogru(/500,00 ₺ \(eksik\)/.test(pr.cikti), "hesap bakiyesi girilince fark görünüyor");
+  d.dogru((await h.arac(["ev", "50", "x", "--hesap=yok"])).kod !== 0 && (await h.arac(["para-aktar", "kasa", "kasa", "5"])).kod !== 0, "olmayan hesap ve kendine aktarma reddediliyor");
+
+  // panel: aynı rakamlar, Ödedim (iş gideri) ve hesaptan ev harcaması
+  await p.reload(); await p.waitForFunction(() => window.app && (window.app.getStore().hesaplar || []).length === 2 && window.app.getStore().kasaDefteri.length > 6); await bekle(300);
+  d.esit(await p.evaluate(() => kdOzet(store)), await oz(), "panel ile araç aynı özeti veriyor");
+  await git(p, "kasa-defteri");
+  const st = await statlar(p); d.esit([st["Hesabım"], st["Eşimin hesabı"], st["Toplam para"]], [tl(9900), tl(17500), tl(127400)], "ekranda hesaplar ve toplam para");
+  d.dogru(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "hesaplı ekran 390 px'e sığıyor");
+  d.dogru(await p.evaluate(() => [...document.querySelectorAll("#content button[data-kdbak], #content button[data-kdode], #content [data-act], #content .kd-hh summary")].every((b) => b.getBoundingClientRect().height >= 44)), "yeni düğmeler en az 44 px");
+  if (process.env.EKRAN_DIZIN) await p.screenshot({ path: process.env.EKRAN_DIZIN + "/kd-hesap.png", fullPage: true });
+  await p.click("[data-kdode]"); await bekle(150);
+  if (process.env.EKRAN_DIZIN) await p.screenshot({ path: process.env.EKRAN_DIZIN + "/kd-odedim.png" });
+  await p.click("#kdIs"); await kaydetModal(p);
+  let r = await p.evaluate(() => { const x = kdOzet(store); return [x.kasa, x.odenecek.length, store.expenses[store.expenses.length - 1].kategori, store.expenses[store.expenses.length - 1].tutar]; });
+  d.esit(r, [93000, 0, "Sigorta", 7000], "Ödedim + iş gideri: nakitten düştü, gidere yazıldı, listeden kalktı");
+  await p.click('[data-kd="ev"]'); await p.fill("#kdTutar", "100"); await p.fill("#kdNot", "Market"); await p.click('#kdYer [data-kdyer]:nth-child(3)'); await kaydetModal(p);
+  r = await p.evaluate(() => { const x = kdOzet(store); return [x.kasa, x.hesaplar[1].bakiye]; }); d.esit(r, [93000, 17400], "panelden ev harcaması seçilen hesaptan düşüyor");
+  await p.click('[data-act="kdaktar"]'); await p.fill('.modal-overlay [data-k="tutar"]', "1000"); await kaydetModal(p);
+  r = await p.evaluate(() => { const x = kdOzet(store); return [x.kasa, x.hesaplar[0].bakiye]; }); d.esit(r, [92000, 10900], "panelden kasa → Hesabım aktarma");
+  await p.click('[data-kd="odenecek"]'); await p.fill("#kdTutar", "250"); await p.fill("#kdNot", "Su"); await kaydetModal(p);
+  await p.click("[data-kdbak]"); await p.fill("#kdTutar", "11000"); await kaydetModal(p);
+  r = await p.evaluate(() => { const x = kdOzet(store); return [x.hesaplar[0].bakiye, x.odenecekToplam, kasaDefter(store, x.hesaplar[0].id).son.fark]; }); d.esit(r, [11000, 250, 100], "panelden ödenecek ekleme ve bakiye düzeltme (fark 100)");
+  await bekle(2000); d.esit(await oz(), await p.evaluate(() => kdOzet(store)), "panelin yazdıkları buluta gitti, araç aynısını okuyor");
+} finally { await h.kapat(); }
+
 /* ---- 2) Defter başlamadan ---- */
 const b = await ortam(senaryo(false));
 try {
